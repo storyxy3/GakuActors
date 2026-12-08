@@ -11,11 +11,11 @@ class NativeFreeCamera {
     NativeApi* api_{};
     std::optional<NativeApi::Pin> core_, brain_, output_, source_, lens_, vcam_, transform_;
     const void *isAlive_{}, *setActive_{}, *destroy_{}, *releaseOverride_{};
-    const void *activeBrain_{}, *brainOutput_{}, *mainCamera_{};
+    const void *activeBrain_{}, *brainOutput_{}, *mainCamera_{}, *getLiveActor_{};
     const void *setPose_{}, *setFov_{}, *setFocalLength_{}, *setNearClip_{};
     int overrideId_{-1};
     float nearClip_{}, sensorHeight_{};
-    bool physical_{}, mainOutput_{};
+    bool physical_{}, simulator_{}, mainOutput_{};
     unsigned frames_{};
     const char* selection_{};
     PerformanceMode mode_{};
@@ -65,6 +65,7 @@ public:
             api_->Call(brainOutput_,brain_->Get()) != output_->Get()) return false;
         const int count=api_->Int(core_->Get(),"get_BrainCount");
         if (count<=0 || (selection_ && overrideId_<0 && count!=1)) return false;
+        if (simulator_) return api_->Call(getLiveActor_) && api_->Call(mainCamera_) == output_->Get();
         if (mode_==PerformanceMode::Live) {
             int index=0;
             void* args[]{&index};
@@ -85,7 +86,14 @@ public:
             if (!object || !camera || !core || !brain ||
                 !api_->Class("Cinemachine", "CinemachineExternalCamera")) return nullptr;
 
-            if (mode == PerformanceMode::None) return nullptr;
+            if (const auto host = api_->Class("TrueEnd.Host", "GakuLoaderHost")) {
+                const auto actor = api_->Class("Campus.Common", "CampusActorController");
+                getLiveActor_ = Returning("GakuLoaderHost.GetLiveActor",
+                    api_->Method(host, "GetLiveActor", 0, true), actor);
+                simulator_ = api_->Call(getLiveActor_) != nullptr;
+                if (!simulator_) return nullptr;
+            }
+            if (!simulator_ && mode == PerformanceMode::None) return nullptr;
 
             const auto coreInstance = Returning("CinemachineCore.get_Instance", api_->Method(core, "get_Instance", 0, true), core);
             activeBrain_ = Returning("CinemachineCore.GetActiveBrain", api_->Method(core, "GetActiveBrain", 1, false, {8}), brain);
@@ -104,10 +112,15 @@ public:
                 NativeApi::Pin candidateOutput(*api_, api_->Call(brainOutput_, candidate.Get()));
                 if (!Alive(candidateOutput.Get())) continue;
                 const bool isMain = candidateOutput.Get() == main.Get();
-                // DMM 2026-11-08 dump: CampusLiveTimelineController.UpdateCameraOverride uses brain 0.
-                if (mode == PerformanceMode::Live ? i != 0 : !isMain && count != 1) continue;
-                const int outputScene = api_->SceneOf(api_->GameObject(candidateOutput.Get()));
-                if (outputScene != scene && outputScene != api_->ActiveSceneHandle() && !isMain) continue;
+                if (simulator_) {
+                    // True End's Live camera can be outside the stage scene and on any brain.
+                    if (!isMain) continue;
+                } else {
+                    // DMM 2026-11-08 dump: CampusLiveTimelineController.UpdateCameraOverride uses brain 0.
+                    if (mode == PerformanceMode::Live ? i != 0 : !isMain && count != 1) continue;
+                    const int outputScene = api_->SceneOf(api_->GameObject(candidateOutput.Get()));
+                    if (outputScene != scene && outputScene != api_->ActiveSceneHandle() && !isMain) continue;
+                }
                 brain_.emplace(*api_, candidate.Get());
                 output_.emplace(*api_, candidateOutput.Get());
                 if (!brain_->Get() || !output_->Get()) break;
@@ -200,7 +213,7 @@ public:
             if (!vcam_->Get() || !transform_->Get() || !Update(seed))
                 throw std::runtime_error("Free camera: initial pose rejected");
 
-            if (mode_ == PerformanceMode::Photography && mainOutput_ &&
+            if (!simulator_ && mode_ == PerformanceMode::Photography && mainOutput_ &&
                 api_->Int(core_->Get(), "get_BrainCount") == 1) {
                 // DMM 2026-11-08 dump: PhotographyActivityCameraController.set_Priority.
                 // With a single brain the priority queue is scoped to this output.
@@ -232,7 +245,8 @@ public:
             if (!result) throw std::runtime_error("Free camera: missing Cinemachine override ID");
             overrideId_ = *static_cast<int*>(api_->unbox_(result));
             if (overrideId_ < 0) throw std::runtime_error("Free camera: Cinemachine override rejected");
-            selection_ = mode_ == PerformanceMode::Live ? "live-brain-override" :
+            selection_ = simulator_ ? "true-end-brain-override" :
+                mode_ == PerformanceMode::Live ? "live-brain-override" :
                 mode_ == PerformanceMode::Photography ? "photo-brain-override" : "brain-override";
             return true;
         } catch (const std::exception& e) {
@@ -293,6 +307,7 @@ public:
             brain_.reset();
             core_.reset();
             selection_ = nullptr;
+            simulator_ = false;
             frames_ = 0;
         }
         return stopped;

@@ -232,9 +232,11 @@ private:
 };
 
 #ifdef GKMS_CAMERA_ONLY
+bool g_nativeCameraRequired{};
+
 GakuStatus SetFreeCameraActive(bool enabled, const GakuActorsCameraPoseV1* seed = nullptr) {
     if (enabled) {
-        if (!g_injected.load(std::memory_order_acquire))
+        if (!g_injected.load(std::memory_order_acquire) || (!seed && g_nativeCameraRequired))
             return GAKU_E_UNAVAILABLE;
         static bool cameraInitialized = false;
         if (!cameraInitialized) {
@@ -307,7 +309,9 @@ void RuntimeReady(void*) {
     GakuCameraAuthorityServiceV1 gakuAuth{};
     const auto authorityStatus = services.host.queryService(services.host.hostContext, GAKU_SERVICE_CAMERA_AUTHORITY,
         GAKU_CAMERA_AUTHORITY_VERSION, sizeof(gakuAuth), &gakuAuth);
-    if (authorityStatus != GAKU_E_UNAVAILABLE) {
+    const bool trueEnd = GetModuleHandleW(L"TrueEnd.exe") == GetModuleHandleW(nullptr);
+    g_nativeCameraRequired = trueEnd && authorityStatus == GAKU_E_UNAVAILABLE;
+    if (authorityStatus != GAKU_E_UNAVAILABLE || trueEnd) {
         if (!GkmsHosted::GameAssembly()) return;
         if (!GakumasLocal::HookMain::StartCameraInputHosted()) {
             GkmsHosted::HostLog(GAKU_LOG_ERROR,"Camera core input initialization failed");

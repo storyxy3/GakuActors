@@ -25,8 +25,8 @@ hosted core starts the keyboard hook and actor follow observer for input.
 GakuActors registers as `gakuactors` and requests a pose and lens lease on the selected
 Cinemachine output with `GAKU_CAMERA_ACQUIRE_DEFAULT`. The first owner holds the camera
 until release. The plugin installs its source only with an active lease. Photography
-uses priority with one eligible brain and an override otherwise. Live uses a brain
-override. Cinemachine applies the sampled input on that path. When the
+uses priority with one eligible brain and an override otherwise. Live and True End
+use a brain override. Cinemachine applies the sampled input on that path. When the
 plugin finds no supported Cinemachine output, it can use the host's pose submission
 path under an Authority lease.
 
@@ -38,7 +38,8 @@ falls back to publishing the existing `gakulocalify.camera-write` and
 refuses activation if required hooks or shortcut protection are unavailable. When another
 Localify camera provider already exists at runtime startup, the embedded implementation
 remains dormant instead of acquiring conflicting hooks. GakuActors prefers the compatible
-existing `gakulocalify.free-camera-control` service for legacy control.
+existing `gakulocalify.free-camera-control` service for legacy control. On True End,
+the hosted core provides input for the native source even when Authority is absent.
 
 The upstream broker-driven path was verified in five-idol studio playback with
 GakuMotion. The native source, interactive controls, and fallback paths need
